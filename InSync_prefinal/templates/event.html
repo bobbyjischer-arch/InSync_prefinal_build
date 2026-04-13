@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>{{ event.title }} — {{ project_name }}</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body class="p-4 md:p-8 min-h-screen flex items-center justify-center">
+    <div class="max-w-2xl w-full">
+        <div class="flex justify-between items-center mb-8">
+            <a href="/" class="text-gray-500 hover:text-white inline-block">← Назад</a>
+            {% if request.cookies.get('user_id') and event.creator_id == request.cookies.get('user_id')|int %}
+                <form action="/event/{{ event.id }}/reset-code" method="post" class="inline">
+                    <button type="submit" class="text-red-400 hover:text-red-300 text-sm flex items-center gap-1">
+                        🔄 Сбросить код
+                    </button>
+                </form>
+            {% endif %}
+        </div>
+
+        <div class="glass p-8 md:p-12">
+            <h1 class="text-4xl font-black mb-6">{{ event.icon_emoji or event.type | event_type_icon }} {{ event.title }}</h1>
+
+            {% if event.description %}
+            <div class="mb-6 p-4 bg-white/5 rounded-2xl border border-white/10">
+                <p class="text-gray-300 text-sm leading-relaxed">{{ event.description }}</p>
+            </div>
+            {% endif %}
+
+            <div class="grid grid-cols-2 gap-4 mb-8">
+                <div class="bg-white/5 p-6 rounded-2xl border border-white/5">
+                    <span class="text-[10px] text-gray-500 uppercase block mb-2">Время</span>
+                    <p class="text-white font-bold">{{ event.planned_datetime | datetime }}</p>
+                </div>
+                <div class="bg-white/5 p-6 rounded-2xl border border-white/5">
+                    <span class="text-[10px] text-gray-500 uppercase block mb-2">Места</span>
+                    <p class="text-white font-bold">{{ event.confirmed_count }} / {{ event.max_participants }}</p>
+                </div>
+            </div>
+
+            <div class="mb-8">
+                <h3 class="text-xs uppercase tracking-widest text-gray-500 mb-4">Уже идут:</h3>
+                <div class="flex flex-wrap gap-2">
+                    {% for name in participant_names %}
+                        <span class="bg-indigo-500/20 text-indigo-300 px-3 py-1 rounded-lg text-sm border border-indigo-500/10 inline-flex items-center gap-1">
+                            {% if participant_avatars and participant_avatars[loop.index0] %}
+                                <img src="{{ participant_avatars[loop.index0] }}" class="w-5 h-5 rounded-full object-cover">
+                            {% else %}
+                                <span class="text-xs">👤</span>
+                            {% endif %}
+                            {{ name }}
+                        </span>
+                    {% else %}
+                        <span class="text-gray-600 italic text-sm">Пока никого нет...</span>
+                    {% endfor %}
+                </div>
+            </div>
+
+            <div id="event_map" class="h-64 rounded-3xl mb-12 border border-white/10"></div>
+
+            {% if event.confirmed_count >= event.max_participants %}
+                <div class="bg-red-500/10 border border-red-500/20 p-6 rounded-2xl text-center">
+                    <p class="text-red-400 font-bold">Мест больше нет 🛑</p>
+                </div>
+            {% elif user and event.creator_id == user.id and not is_participant %}
+                {# BUG FIX 4: creator cannot join their own event — show info block #}
+                <div class="bg-indigo-500/10 border border-indigo-500/20 p-6 rounded-2xl text-center">
+                    <p class="text-indigo-300 font-semibold">Вы — организатор этого события 🎯</p>
+                </div>
+            {% elif is_participant %}
+                {# Withdraw button #}
+                <form action="/join/{{ event.invite_code }}/withdraw" method="post">
+                    <button type="submit" class="w-full bg-red-600 hover:bg-red-500 py-4 rounded-xl font-black transition-all">
+                        Отозвать участие
+                    </button>
+                </form>
+
+                {# BUG FIX 3: registered user can still add another person after joining #}
+                <div class="mt-4">
+                    <button id="toggleAddOther"
+                            class="w-full border border-white/10 bg-white/5 hover:bg-white/10 py-3 rounded-xl text-sm font-semibold text-gray-300 transition-all">
+                        + Подтвердить участие другого человека
+                    </button>
+                    <div id="addOtherForm" class="hidden mt-3">
+                        <form action="/join/{{ event.invite_code }}" method="post" class="space-y-3">
+                            <input type="hidden" name="join_as_other" value="true">
+                            <input type="text" name="guest_name" required placeholder="Имя участника"
+                                   class="w-full bg-black/20 border border-white/10 p-4 rounded-xl text-white outline-none focus:ring-2 ring-indigo-500">
+                            {% if request.query_params.get('error') == 'already_joined' %}
+                                <p class="text-orange-400 text-xs bg-orange-400/10 p-2 rounded">Это имя уже занято на этой встрече!</p>
+                            {% endif %}
+                            <button type="submit"
+                                    class="w-full bg-indigo-600 hover:bg-indigo-500 py-3 rounded-xl font-bold transition-all">
+                                Добавить
+                            </button>
+                        </form>
+                    </div>
+                </div>
+                <script>
+                    document.getElementById('toggleAddOther').addEventListener('click', function() {
+                        const form = document.getElementById('addOtherForm');
+                        const isHidden = form.classList.toggle('hidden');
+                        this.textContent = isHidden
+                            ? '+ Подтвердить участие другого человека'
+                            : '× Скрыть';
+                    });
+                </script>
+            {% else %}
+                <form action="/join/{{ event.invite_code }}" method="post" class="space-y-4" id="joinForm">
+                    {% if request.query_params.get('error') == 'already_joined' %}
+                        <p class="text-orange-400 text-xs bg-orange-400/10 p-2 rounded">Это имя уже занято на этой встрече!</p>
+                    {% elif request.query_params.get('error') == 'creator_cant_join' %}
+                        <p class="text-orange-400 text-xs bg-orange-400/10 p-2 rounded">Организатор не может участвовать в своём событии</p>
+                    {% endif %}
+
+                    {# BUG FIX 3: hidden fields carry the actual submitted values #}
+                    {# The visible input may be disabled (browser won't send disabled fields) #}
+                    <input type="hidden" name="guest_name"    id="guestNameHidden" value="{{ user.first_name if user else '' }}">
+                    <input type="hidden" name="join_as_other" id="joinAsOtherHidden" value="false">
+
+                    <div>
+                        {# BUG FIX 2: input color mirrors bg when name is duplicate #}
+                        <input type="text" id="guestName" required placeholder="Введите ваше имя"
+                               value="{{ user.first_name if user else '' }}"
+                               {% if user %}disabled{% endif %}
+                               class="w-full bg-black/20 border border-white/10 p-4 rounded-xl text-white outline-none focus:ring-2 ring-indigo-500 transition-colors {% if user %}opacity-60{% endif %}">
+                        {% if user %}
+                        <div class="mt-2 flex items-center gap-2">
+                            <input type="checkbox" id="joinOtherCheckbox" class="w-4 h-4">
+                            <label for="joinOtherCheckbox" class="text-sm text-gray-400">Подтверждаю участие за другого человека</label>
+                        </div>
+                        {% endif %}
+                    </div>
+                    <button type="submit" id="submitBtn" class="w-full bg-indigo-600 py-4 rounded-xl font-black transition-all hover:bg-indigo-500">
+                        Подтвердить участие
+                    </button>
+                </form>
+
+                <script>
+                    const nameInput   = document.getElementById('guestName');
+                    const nameHidden  = document.getElementById('guestNameHidden');
+                    const otherHidden = document.getElementById('joinAsOtherHidden');
+                    const checkbox    = document.getElementById('joinOtherCheckbox');
+                    const submitBtn   = document.getElementById('submitBtn');
+
+                    // BUG FIX 3: keep hidden inputs in sync so disabled visible field
+                    // values still reach the server.
+                    function syncHidden() {
+                        nameHidden.value = nameInput.value;
+                    }
+                    if (nameInput) nameInput.addEventListener('input', syncHidden);
+
+                    if (checkbox) {
+                        checkbox.addEventListener('change', function() {
+                            const isOther = this.checked;
+                            nameInput.disabled = !isOther;
+                            nameInput.classList.toggle('opacity-60', !isOther);
+                            otherHidden.value = isOther ? 'true' : 'false';
+                            if (!isOther) {
+                                nameInput.value = "{{ user.first_name if user else '' }}";
+                            } else {
+                                nameInput.value = '';
+                            }
+                            syncHidden();
+                        });
+                    }
+                </script>
+            {% endif %}
+        </div>
+    </div>
+
+    <div id="participant-data" data-names='{{ participant_names | tojson }}' style="display: none;"></div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script>
+        const coords = "{{ event.location }}".split(',');
+        if (coords.length === 2) {
+            var map = L.map('event_map').setView([coords[0], coords[1]], 14);
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+            L.marker([coords[0], coords[1]]).addTo(map);
+        }
+
+        const participantData = document.getElementById('participant-data');
+        const participantNames = participantData ? JSON.parse(participantData.dataset.names) : [];
+        const input = document.getElementById('guestName');
+        const btn = document.getElementById('submitBtn');
+
+        if (input) {
+            input.addEventListener('input', (e) => {
+                const val = e.target.value.trim();
+                if (participantNames.includes(val)) {
+                    // BUG FIX 2: blend input into background to signal collision
+                    input.style.background = 'rgba(0,0,0,0.5)';
+                    input.style.borderColor = 'rgba(239,68,68,0.4)';
+                    input.style.color = 'rgba(255,255,255,0.3)';
+                    btn.disabled = true;
+                    btn.innerText = "Вы уже в списке";
+                    btn.classList.add('opacity-50', 'cursor-not-allowed');
+                } else {
+                    input.style.background = '';
+                    input.style.borderColor = '';
+                    input.style.color = '';
+                    btn.disabled = false;
+                    btn.innerText = "Подтвердить участие";
+                    btn.classList.remove('opacity-50', 'cursor-not-allowed');
+                }
+            });
+        }
+    </script>
+</body>
+</html>

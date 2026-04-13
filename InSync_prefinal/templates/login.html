@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Вход — {{ project_name }}</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body class="flex items-center justify-center min-h-screen p-6">
+    <div class="max-w-sm w-full text-center">
+        <a href="/" class="text-gray-500 hover:text-white mb-10 inline-block transition-colors">← На главную</a>
+        
+        <div class="glass p-10 md:p-14">
+            <div class="text-6xl mb-8">🔐</div>
+            <h1 class="text-3xl font-black mb-4">Вход</h1>
+            <p class="text-gray-400 mb-10 text-sm font-light">Введите имя и пароль</p>
+            
+            {% if request.query_params.get('success') == 'password_reset' %}
+                <p class="text-green-400 text-sm mb-4 bg-green-500/10 border border-green-500/30 rounded-xl p-3">Пароль успешно изменён. Войдите с новым паролем.</p>
+            {% elif error == 'invalid_credentials' %}
+                <p class="text-red-400 text-sm mb-4">Неверное имя пользователя или пароль</p>
+            {% endif %}
+            
+            <form action="/login" method="post" class="space-y-6">
+                <input type="text" name="name" required placeholder="Имя пользователя" 
+                       class="w-full bg-white/5 border border-white/10 text-white p-4 rounded-2xl outline-none focus:ring-2 ring-indigo-500">
+                
+                <div class="relative">
+                    <input type="password" name="password" id="password" required placeholder="Пароль" 
+                           class="w-full bg-white/5 border border-white/10 text-white p-4 rounded-2xl outline-none focus:ring-2 ring-indigo-500 pr-12">
+                    <button type="button" id="togglePassword" class="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-white transition-colors text-xl">
+                        👁️
+                    </button>
+                </div>
+                
+                <button type="submit" class="w-full bg-indigo-600 hover:bg-indigo-500 py-5 rounded-2xl font-black transition-all shadow-xl active:scale-95">
+                    Войти
+                </button>
+            </form>
+            <p class="mt-4 text-center">
+                <a href="/forgot-password" class="text-gray-500 hover:text-indigo-400 text-sm transition-colors">Забыли пароль?</a>
+            </p>
+            <p class="mt-3 text-gray-500 text-sm">
+                Нет аккаунта? <a href="/register" class="text-indigo-400 hover:underline">Зарегистрироваться</a>
+            </p>
+        </div>
+    </div>
+
+    <script>
+        const togglePassword = document.getElementById('togglePassword');
+        const passwordInput = document.getElementById('password');
+        
+        togglePassword.addEventListener('click', () => {
+            const type = passwordInput.getAttribute('type') === 'password' ? 'text' : 'password';
+            passwordInput.setAttribute('type', type);
+            togglePassword.textContent = type === 'password' ? '👁️' : '🙈';
+        });
+    </script>
+</body>
+</html>
